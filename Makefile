@@ -151,13 +151,6 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
-	$U/_add\
-	$U/_sleep\
-	$U/_subtract\
-	$U/_hello\
-	$U/_privtest\
-	$U/_setleveltest\
-	$U/_schedtest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

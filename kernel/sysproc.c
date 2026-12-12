@@ -7,32 +7,6 @@
 #include "proc.h"
 #include "vm.h"
 
-uint64 
-sys_enforce_access_level(void){
-int requested;
-struct proc *p = myproc();
-
-argint(0,&requested);
-
-if(requested<0) return -1;
-
-if(requested>=2) {
-
- if(p->pid==1){
- p->access_level= 2;
-
- }else{
-  p->access_level =1;
- }
-
-}else{
- p->access_level=requested;
-}
-
-
-return  (uint64)p->access_level;
-
-}
 uint64
 sys_exit(void)
 {
@@ -135,18 +109,4 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
-}
-
-uint64 
-sys_hello(void){
-
-printk("Hello from the xv6 kernel!\n");
-return 0;
-}
-
-uint64 sys_marawan(void){
-
-printk("Marawan is here with gita ");
-return 0;
-
 }

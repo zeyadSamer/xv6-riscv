@@ -43,5 +43,3 @@ entry("sbrk");
 entry("pause");
 entry("uptime");
 entry("sync");
-entry("hello");
-entry("set_access_level")

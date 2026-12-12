@@ -1,3 +1,8 @@
+// Scheduling policies.
+#define SCHED_RR   0   // round robin (the original xv6 scheduler)
+#define SCHED_FCFS 1   // first-come first-served
+extern int sched_policy;
+
 // Saved registers for kernel context switches.
 struct context {
   uint64 ra;
@@ -101,4 +106,5 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  uint ctime;                  // Creation time in ticks (used by FCFS)
 };

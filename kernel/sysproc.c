@@ -7,32 +7,27 @@
 #include "proc.h"
 #include "vm.h"
 
-uint64 
-sys_enforce_access_level(void){
-int requested;
-struct proc *p = myproc();
+// Set the calling process's access level and return the level granted.
+// Requests of 2 or more are granted 2 only for init (pid 1); every
+// other process is capped at 1. Negative requests are rejected.
+uint64
+sys_set_access_level(void)
+{
+  int requested;
+  struct proc *p = myproc();
 
-argint(0,&requested);
+  argint(0, &requested);
+  if (requested < 0)
+    return -1;
 
-if(requested<0) return -1;
+  if (requested >= 2)
+    p->access_level = (p->pid == 1) ? 2 : 1;
+  else
+    p->access_level = requested;
 
-if(requested>=2) {
-
- if(p->pid==1){
- p->access_level= 2;
-
- }else{
-  p->access_level =1;
- }
-
-}else{
- p->access_level=requested;
+  return p->access_level;
 }
 
-
-return  (uint64)p->access_level;
-
-}
 uint64
 sys_exit(void)
 {
@@ -137,16 +132,9 @@ sys_uptime(void)
   return xticks;
 }
 
-uint64 
-sys_hello(void){
-
-printk("Hello from the xv6 kernel!\n");
-return 0;
-}
-
-uint64 sys_marawan(void){
-
-printk("Marawan is here with gita ");
-return 0;
-
+uint64
+sys_hello(void)
+{
+  printk("Hello from the xv6 kernel!\n");
+  return 0;
 }

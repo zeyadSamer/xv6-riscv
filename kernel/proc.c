@@ -25,9 +25,8 @@ extern char trampoline[]; // trampoline.S
 // memory model when using p->parent.
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
-extern uint ticks;//added by me: zeyad
-extern struct spinlock tickslock;//added by me: zeyad
-int sched_mode= SCHED_FCFS; //added by me: zeyad
+extern uint ticks;
+int sched_mode = SCHED_FCFS;
 
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
@@ -149,12 +148,10 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
   p->access_level = 0;
-
-  //added by me :zeyad
-  acquire(&tickslock);
-  p->ctime=ticks;
-  release(&tickslock);
-  //added by me :zeyad
+  // Read ticks without tickslock: clockintr() holds tickslock
+  // while wakeup() takes every p->lock, so acquiring tickslock
+  // here (with p->lock held) could deadlock.
+  p->ctime = ticks;
 
   return p;
 }
@@ -178,8 +175,8 @@ freeproc(struct proc *p)
   p->killed = 0;
   p->xstate = 0;
   p->state = UNUSED;
-  p->access_level =0;
-  p->ctime= 0; //added by me : zeyad
+  p->access_level = 0;
+  p->ctime = 0;
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -430,60 +427,58 @@ kwait(uint64 addr)
   }
 }
 
+// Pick the next RUNNABLE process according to sched_mode.
+// Returns with the chosen process's lock held, or 0 if none.
+// last_index is per-CPU state used by round robin.
 static struct proc *
-choose_next_process(int* last_index){
-   struct proc * p;
-   struct proc* oldest_proc=0;
-   int i,start;
-   if(sched_mode==SCHED_ROUND_ROBIN){
-     start = (*last_index +1) % NPROC;
-      for(i=0;i<NPROC;i++){
-	int idx= (start +i) % NPROC;
-	p= &proc[idx];
-        acquire(&p->lock);
-	if(p->state == RUNNABLE){
-	*last_index = idx;
-	return p;
-	}
-	release(&p->lock);
+choose_next_process(int *last_index)
+{
+  struct proc *p;
+
+  if (sched_mode == SCHED_ROUND_ROBIN) {
+    int start = (*last_index + 1) % NPROC;
+    for (int i = 0; i < NPROC; i++) {
+      int idx = (start + i) % NPROC;
+      p = &proc[idx];
+      acquire(&p->lock);
+      if (p->state == RUNNABLE) {
+        *last_index = idx;
+        return p;
+      }
+      release(&p->lock);
     }
-	return 0;
+    return 0;
+  }
 
+  if (sched_mode == SCHED_FCFS) {
+    struct proc *oldest = 0;
+    uint oldest_time = 0;
+    int oldest_pid = 0;
 
-    }else if(sched_mode ==SCHED_FCFS){
-	uint oldest_time = 0xffffffff;
-	int oldest_pid = 0x7fffffff;
-
-	for(i=0;i<NPROC;i++){
-		p= &proc[i];
-		acquire(&p->lock);
-           if(p->state==RUNNABLE && (oldest_proc==0 || p->ctime<oldest_time ||
-		(p->ctime==oldest_time && p->pid<oldest_pid ))){
-			oldest_proc=p;
-			oldest_time= p->ctime;
-			oldest_pid= p->pid;
-		}
-	release(&p->lock);
-
-	}
-        if(oldest_proc!=0){
-	acquire(&oldest_proc->lock);
-	if(oldest_proc->state==RUNNABLE)
-	  return oldest_proc;
-       	release(&oldest_proc->lock);
-
-    }
-	return 0;
-
-
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE &&
+          (oldest == 0 || p->ctime < oldest_time ||
+           (p->ctime == oldest_time && p->pid < oldest_pid))) {
+        oldest = p;
+        oldest_time = p->ctime;
+        oldest_pid = p->pid;
+      }
+      release(&p->lock);
     }
 
+    // Another CPU may have taken it since the scan; re-check.
+    if (oldest != 0) {
+      acquire(&oldest->lock);
+      if (oldest->state == RUNNABLE)
+        return oldest;
+      release(&oldest->lock);
+    }
+    return 0;
+  }
 
-	return 0;
- }
-
-
-
+  return 0;
+}
 
 // Per-CPU process scheduler.
 // Each CPU calls scheduler() after setting itself up.
@@ -492,42 +487,12 @@ choose_next_process(int* last_index){
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
-void scheduler(void){
-struct proc* p;
-struct cpu* c = mycpu();
-int last_index=NPROC -1;
-
-c->proc =0;
-
-for(;;){
- intr_on();
- p=choose_next_process(&last_index);
- if(p!=0){
-   if(p->state==RUNNABLE){
-     p->state=RUNNING;
-     c->proc= p;
-     swtch(&c->context,&p->context);
-     c->proc=0;	
-   }
-   release(&p->lock);
- } else {
-    intr_on();
-    asm volatile("wfi");
-
-}
-
-
-}
-
-}
-
-
-/*
 void
 scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
+  int last_index = NPROC - 1;
 
   c->proc = 0;
   for (;;) {
@@ -539,34 +504,30 @@ scheduler(void)
     intr_on();
     intr_off();
 
-    int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
-      }
-      release(&p->lock);
-    }
-    if (found == 0) {
+    p = choose_next_process(&last_index);
+    if (p == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
+      continue;
     }
+
+    // Switch to chosen process.  It is the process's job
+    // to release its lock and then reacquire it
+    // before jumping back to us.
+    p->state = RUNNING;
+    c->proc = p;
+    swtch(&c->context, &p->context);
+
+    // Don't re-enable interrupts on release.
+    mycpu()->intena = 0;
+
+    // Process is done running for now.
+    // It should have changed its p->state before coming back.
+    c->proc = 0;
+    release(&p->lock);
   }
 }
-*/
+
 
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores

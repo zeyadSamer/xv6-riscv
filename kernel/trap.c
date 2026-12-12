@@ -82,7 +82,8 @@ usertrap(void)
     kexit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2)
+  // (Not for FCFS: it never takes the CPU away from a process.)
+  if (which_dev == 2 && sched_policy == SCHED_RR)
     yield();
 
   prepare_return();
@@ -154,7 +155,8 @@ kerneltrap()
   }
 
   // give up the CPU if this is a timer interrupt.
-  if (which_dev == 2 && myproc() != 0)
+  // (Not for FCFS: it never takes the CPU away from a process.)
+  if (which_dev == 2 && myproc() != 0 && sched_policy == SCHED_RR)
     yield();
 
   // the yield() may have caused some traps to occur,

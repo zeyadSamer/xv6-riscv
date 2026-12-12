@@ -26,6 +26,10 @@ extern char trampoline[]; // trampoline.S
 // must be acquired before any p->lock.
 struct spinlock wait_lock;
 
+// Which scheduler to use: SCHED_RR or SCHED_FCFS.
+// Change it here and rebuild to switch.
+int sched_policy = SCHED_FCFS;
+
 // Allocate a page for each process's kernel stack.
 // Map it high in memory, followed by an invalid
 // guard page.
@@ -146,6 +150,10 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
 
+  // FCFS: remember when this process was created.
+  // (No tickslock here: taking it while holding p->lock can deadlock.)
+  p->ctime = ticks;
+
   return p;
 }
 
@@ -167,6 +175,7 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->ctime = 0;
   p->state = UNUSED;
 }
 
@@ -418,15 +427,14 @@ kwait(uint64 addr)
   }
 }
 
-// Per-CPU process scheduler.
-// Each CPU calls scheduler() after setting itself up.
-// Scheduler never returns.  It loops, doing:
+// Round robin scheduler (the original xv6 scheduler).
+// Never returns.  It loops, doing:
 //  - choose a process to run.
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
-void
-scheduler(void)
+static void
+rr_scheduler(void)
 {
   struct proc *p;
   struct cpu *c = mycpu();
@@ -467,6 +475,67 @@ scheduler(void)
       asm volatile("wfi");
     }
   }
+}
+
+// First-come first-served scheduler.
+// Always runs the RUNNABLE process that was created first.
+// It runs until it exits or sleeps: there is no timer preemption
+// (see the yield() calls in trap.c).
+static void
+fcfs_scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+
+  c->proc = 0;
+  for (;;) {
+    // Same as in rr_scheduler(): avoid deadlock, then avoid a race with wfi.
+    intr_on();
+    intr_off();
+
+    // Find the RUNNABLE process that was created first.
+    struct proc *first = 0;
+    for (p = proc; p < &proc[NPROC]; p++) {
+      acquire(&p->lock);
+      if (p->state == RUNNABLE) {
+        if (first == 0)
+          first = p;                          // first one we found
+        else if (p->ctime < first->ctime)
+          first = p;                          // created earlier
+        else if (p->ctime == first->ctime && p->pid < first->pid)
+          first = p;                          // same tick, smaller pid
+      }
+      release(&p->lock);
+    }
+
+    if (first == 0) {
+      // nothing to run; wait for an interrupt.
+      asm volatile("wfi");
+    } else {
+      // Run it. Check the state again: another CPU may have taken it.
+      acquire(&first->lock);
+      if (first->state == RUNNABLE) {
+        first->state = RUNNING;
+        c->proc = first;
+        swtch(&c->context, &first->context);
+        mycpu()->intena = 0;
+        c->proc = 0;
+      }
+      release(&first->lock);
+    }
+  }
+}
+
+// Per-CPU process scheduler.
+// Each CPU calls scheduler() after setting itself up.
+// It never returns.
+void
+scheduler(void)
+{
+  if (sched_policy == SCHED_FCFS)
+    fcfs_scheduler();
+  else
+    rr_scheduler();
 }
 
 // Switch to scheduler.  Must hold only p->lock

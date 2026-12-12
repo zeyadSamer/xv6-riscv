@@ -433,7 +433,7 @@ kwait(uint64 addr)
 //  - swtch to start running that process.
 //  - eventually that process transfers control
 //    via swtch back to the scheduler.
-static void
+static void __attribute__((noreturn))
 rr_scheduler(void)
 {
   struct proc *p;
@@ -481,7 +481,7 @@ rr_scheduler(void)
 // Always runs the RUNNABLE process that was created first.
 // It runs until it exits or sleeps: there is no timer preemption
 // (see the yield() calls in trap.c).
-static void
+static void __attribute__((noreturn))
 fcfs_scheduler(void)
 {
   struct proc *p;
